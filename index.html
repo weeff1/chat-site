@@ -47,6 +47,9 @@ button{font-family:inherit;cursor:pointer;border:0;border-radius:10px;font-size:
 .card .top{display:flex;gap:10px;align-items:flex-start}
 .ico{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;font-size:19px;
   background:#132238;border:1px solid #29456b;flex:0 0 auto}
+.ico.img{width:56px;height:56px;object-fit:cover;padding:0;background:#0e1726}
+.card .coverline{display:flex;gap:10px;align-items:center}
+.uploader{font-size:12px;color:#6f87a8}
 .name{font-size:16px;font-weight:700;line-height:1.3;word-break:break-all}
 .author{font-size:12px;color:#89a3c6;margin-top:3px}
 .desc{font-size:13px;color:#a9c0dc;line-height:1.6;min-height:20px}
@@ -221,6 +224,7 @@ var dbSha = '';
 var me = null;               // 当前登录用户对象
 var picked = null;
 var pickedInfo = null;
+var pickedMeta = null;   /* 包内 Info.csv 的作者/简介/封面 */
 
 /* ================= 工具 ================= */
 function $(id){ return document.getElementById(id); }
@@ -457,12 +461,18 @@ function render(){
   g.innerHTML = list.map(function(m){
     var enc = encodeURIComponent(m.file);
     var counts = '恒星 ' + (m.star || 0) + ' · 行星 ' + (m.planets || 0) + ' · 卫星 ' + (m.sats || 0);
+    var cover = m.cover
+      ? '<img class="ico img" src="' + RAW + m.cover.split('/').map(encodeURIComponent).join('/') + '" alt="" loading="lazy">'
+      : '<div class="ico">🪐</div>';
+    var who = (m.author ? esc(m.author) : '匿名作者');
+    if (m.uploader && m.uploader !== m.author) who += ' <span class="uploader">（' + esc(m.uploader) + ' 上传）</span>';
+    var intro = m.intro || m.desc || '';
     return '<div class="card">'
-      + '<div class="top"><div class="ico">🪐</div><div style="min-width:0">'
+      + '<div class="top">' + cover + '<div style="min-width:0">'
       + '<div class="name">' + esc(m.name) + '</div>'
-      + '<div class="author">' + (m.author ? esc(m.author) + ' · ' : '') + ago(m.ts) + '</div>'
+      + '<div class="author">' + who + ' · ' + ago(m.ts) + '</div>'
       + '</div></div>'
-      + (m.desc ? '<div class="desc">' + esc(m.desc) + '</div>' : '<div class="desc" style="color:#5d7192">没有简介</div>')
+      + (intro ? '<div class="desc">' + esc(intro) + '</div>' : '<div class="desc" style="color:#5d7192">没有简介</div>')
       + '<div class="meta"><span class="pill">' + counts + '</span><span class="pill">' + fmtSize(m.size) + '</span></div>'
       + '<div class="acts">'
       + '<button class="btn small dlbtn" data-file="' + esc(m.file) + '" data-name="' + esc(m.name) + '">下载 .zooa</button>'
@@ -504,12 +514,12 @@ function inflateRaw(u8){
   var ds = new DecompressionStream('deflate-raw');
   return new Response(new Blob([u8]).stream().pipeThrough(ds)).arrayBuffer().then(function(b){ return new Uint8Array(b); });
 }
-function unzipTexts(buf){
+function unzipAll(buf){
   var dv = new DataView(buf), n = buf.byteLength, eocd = -1, i;
   for (i = n - 22; i >= Math.max(0, n - 65558); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   if (eocd < 0) return Promise.reject(new Error('不是 zip / zooa 格式'));
   var total = dv.getUint16(eocd + 10, true), cdOff = dv.getUint32(eocd + 16, true);
-  var out = {}, p = cdOff, jobs = [];
+  var texts = {}, imgs = {}, p = cdOff, jobs = [];
   for (var k = 0; k < total; k++) {
     if (dv.getUint32(p, true) !== 0x02014b50) break;
     var method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
@@ -517,13 +527,59 @@ function unzipTexts(buf){
     var lho = dv.getUint32(p + 42, true);
     var nm = new TextDecoder().decode(new Uint8Array(buf, p + 46, nameLen));
     p += 46 + nameLen + extraLen + cmtLen;
-    if (nm.slice(-1) === '/' || !/\.(txt|csv|json|md)$/i.test(nm)) continue;
+    if (nm.slice(-1) === '/') continue;
+    var isText = /\.(txt|csv|json|md)$/i.test(nm);
+    var isImg  = /\.(png|jpg|jpeg|webp|bmp|gif)$/i.test(nm);
+    if (!isText && !isImg) continue;
     var lnameLen = dv.getUint16(lho + 26, true), lextra = dv.getUint16(lho + 28, true);
     var data = new Uint8Array(buf, lho + 30 + lnameLen + lextra, csize);
-    if (method === 0) out[nm] = new TextDecoder().decode(data);
-    else if (method === 8) (function(nm2, u8){ jobs.push(inflateRaw(u8).then(function(d){ out[nm2] = new TextDecoder().decode(d); })); })(nm, data);
+    if (method !== 0 && method !== 8) continue;
+    (function(nm2, u8, method2, text2){
+      var done = function(bytes){
+        if (text2) texts[nm2] = new TextDecoder().decode(bytes);
+        else if (bytes.length < 8 * 1024 * 1024) imgs[nm2] = bytes;
+      };
+      if (method2 === 0) done(u8);
+      else jobs.push(inflateRaw(u8).then(done));
+    })(nm, data, method, isText);
   }
-  return Promise.all(jobs).then(function(){ return out; });
+  return Promise.all(jobs).then(function(){ return { texts: texts, imgs: imgs }; });
+}
+/* 从 Info.csv 里取一行字段 */
+function csvLine(raw, key){
+  var lines = String(raw || '').split(/\r?\n/);
+  for (var i = 0; i < lines.length; i++) {
+    var l = lines[i], at = l.toLowerCase().indexOf(String(key).toLowerCase());
+    if (at < 0) continue;
+    var v = l.slice(at + key.length).replace(/^[\s"'“”‘’：:]+/,'').replace(/[\s"'“”‘’、，,]+$/,'').trim();
+    if (v) return v;
+  }
+  return '';
+}
+/* 包里的封面图：按 Cover 字段找同名图片，找不到就挑第一张根目录图 */
+function pickCover(imgs, coverName){
+  var keys = Object.keys(imgs), i, stem = String(coverName || '').toLowerCase().trim();
+  if (stem) {
+    for (i = 0; i < keys.length; i++) {
+      var base = keys[i].split('/').pop().replace(/\.(png|jpg|jpeg|webp|bmp|gif)$/i, '').toLowerCase();
+      if (base === stem || base.indexOf(stem) >= 0) return { name: keys[i], bytes: imgs[keys[i]] };
+    }
+  }
+  for (i = 0; i < keys.length; i++) {
+    if (/封面|cover|显示图片|preview/i.test(keys[i])) return { name: keys[i], bytes: imgs[keys[i]] };
+  }
+  for (i = 0; i < keys.length; i++) if (keys[i].indexOf('/') < 0) return { name: keys[i], bytes: imgs[keys[i]] };
+  return null;
+}
+function packMeta(texts){
+  var info = '', ks = Object.keys(texts), i;
+  for (i = 0; i < ks.length; i++) if (/info|简介/i.test(ks[i]) || /\.csv$/i.test(ks[i])) { info = texts[ks[i]]; break; }
+  return {
+    name:   csvLine(info, 'Name')   || csvLine(info, '名称'),
+    author: csvLine(info, 'Author') || csvLine(info, '作者名字') || csvLine(info, '作者'),
+    intro:  csvLine(info, 'Intro')  || csvLine(info, '介绍') || csvLine(info, 'Description'),
+    cover:  csvLine(info, 'Cover')  || csvLine(info, 'picture') || csvLine(info, '封面')
+  };
 }
 function strip(t){
   var s = t;
@@ -552,6 +608,27 @@ function layersOf(txt){
 }
 function analyze(files){
   var keys = Object.keys(files), star = 0, planets = 0, sats = 0;
+  /* 新写法：Bodies/*.txt，靠 Orbit 指向谁判断层次 */
+  var bodyKeys = keys.filter(function(k){ return /(^|\/)bodies\//i.test(k) && /\.txt$/i.test(k); });
+  if (bodyKeys.length) {
+    var host = {}, names = [];
+    bodyKeys.forEach(function(k){
+      var nm = k.split('/').pop().replace(/\.txt$/i, '').trim();
+      names.push(nm);
+      var m = String(files[k] || '').match(/Orbit\s*[：:]\s*([^\s\]}]+)/i);
+      host[nm] = m ? m[1].trim() : '';
+    });
+    var known = function(v){ for (var i = 0; i < names.length; i++) if (names[i] === v) return true; return false; };
+    names.forEach(function(n){
+      var h = host[n];
+      if (!h || !known(h)) { star++; return; }
+      var hh = host[h];
+      if (!hh || !known(hh)) planets++;
+      else sats++;
+    });
+    if (star === 0 && planets > 0) { star = 1; planets--; }
+    return { star: star, planets: planets, sats: sats };
+  }
   var hierKey = keys.filter(function(k){ return /层次|hierarch/i.test(k); })[0];
   var paramKey = keys.filter(function(k){ return /parameter|参数/i.test(k); })[0];
   if (hierKey) {
@@ -595,10 +672,22 @@ $('file').onchange = function(){
   $('pick').innerHTML = '已选：' + esc(f.name) + '<small>' + fmtSize(f.size) + ' · 正在检查包里有什么</small>';
   var base = f.name.replace(/\.(zooa|zip)$/i, '');
   if (!$('uName').value) $('uName').value = base;
+  pickedMeta = null;
   f.arrayBuffer().then(function(buf){
-    return unzipTexts(buf).then(function(files){
-      pickedInfo = analyze(files);
-      $('fileline').textContent = '解析：恒星 ' + pickedInfo.star + ' · 行星 ' + pickedInfo.planets + ' · 卫星 ' + pickedInfo.sats;
+    return unzipAll(buf).then(function(pack){
+      var meta = packMeta(pack.texts);
+      var cover = pickCover(pack.imgs, meta.cover);
+      pickedInfo = analyze(pack.texts);
+      pickedMeta = {
+        name: meta.name, author: meta.author, intro: meta.intro,
+        coverName: cover ? cover.name : '', coverBytes: cover ? cover.bytes : null
+      };
+      if (meta.name) $('uName').value = meta.name;
+      if (meta.intro && !$('uDesc').value) $('uDesc').value = meta.intro;
+      var parts = ['恒星 ' + pickedInfo.star, '行星 ' + pickedInfo.planets, '卫星 ' + pickedInfo.sats];
+      if (meta.author) parts.push('作者 ' + meta.author);
+      if (cover) parts.push('封面 ' + cover.name.split('/').pop());
+      $('fileline').textContent = '解析：' + parts.join(' · ');
       $('pick').innerHTML = '已选：' + esc(f.name) + '<small>' + fmtSize(f.size) + ' · 可以上传了</small>';
       picked = f;
     });
@@ -624,12 +713,28 @@ $('uGo').onclick = function(){
       return ghPut(MOD_DIR + safe, b64bytes(buf), null, 'add mod ' + name).then(function(){ return safe; });
     });
   }).then(function(safe){
+    var mid = String(Date.now());
     var item = {
-      id: String(Date.now()), file: safe, name: name, author: me.n, owner: me.n, desc: $('uDesc').value.trim(),
+      id: mid, file: safe, name: name,
+      author: (pickedMeta && pickedMeta.author) || me.n,
+      uploader: me.n, owner: me.n,
+      intro: (pickedMeta && pickedMeta.intro) || '',
+      desc: $('uDesc').value.trim(),
       star: (pickedInfo && pickedInfo.star) || 0, planets: (pickedInfo && pickedInfo.planets) || 0,
       sats: (pickedInfo && pickedInfo.sats) || 0, size: picked.size, ts: Date.now(),
-      status: adminNow ? 'ok' : 'pending'
+      cover: '', status: adminNow ? 'ok' : 'pending'
     };
+    /* 包里有封面就把封面单独存一份，商店卡片才能显示 */
+    if (pickedMeta && pickedMeta.coverBytes) {
+      var ext = (pickedMeta.coverName.split('.').pop() || 'png').toLowerCase();
+      var covPath = 'mods/covers/' + mid + '.' + ext;
+      return ghPut(covPath, b64bytes(pickedMeta.coverBytes), null, 'cover ' + name).then(function(){
+        item.cover = covPath;
+        return item;
+      });
+    }
+    return item;
+  }).then(function(item){
     db.mods.push(item);
     msg.textContent = '正在更新商店列表…';
     return saveDb('add ' + name).then(function(){ return item; });
