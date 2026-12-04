@@ -144,7 +144,7 @@ footer{margin-top:28px;font-size:12px;color:#5d7192;text-align:center;line-heigh
       <div class="field"><label>昵称</label><input id="rName" placeholder="2–16 个字，不能重名，登录就用它" autocomplete="username"></div>
       <div class="field"><label>密码</label><input id="rPw" type="password" placeholder="至少 6 位" autocomplete="new-password"></div>
       <div class="field"><label>再输一次密码</label><input id="rPw2" type="password" placeholder="确认密码" autocomplete="new-password"></div>
-      <div class="hint">不用邮箱、不用验证码：昵称 + 密码就是账号。第一个注册的人自动成为管理员，能审核别人的模组。</div>
+      <div class="hint">不用邮箱、不用验证码：昵称 + 密码就是账号。只有昵称叫「原作者」的账号是管理员，能审核别人的模组；其他人上传都要等审核。</div>
       <div class="msg" id="rMsg"></div>
       <div class="row">
         <button class="btn ghost" id="rCancel">取消</button>
@@ -214,6 +214,7 @@ var MOD_DIR = 'mods/';
 var MAX_SIZE = 50 * 1024 * 1024;
 var SESSION_KEY = 'tj_mod_me';
 var SALT = 'tianjiu-modstore-v1';
+var ADMINS = ['原作者'];   /* 昵称在这个名单里的账号才是管理员 */
 
 var db = { v: 1, admins: [], users: [], mods: [] };
 var dbSha = '';
@@ -321,7 +322,11 @@ function saveDb(msg){
 }
 
 /* ================= 账号 ================= */
-function isAdmin(u){ return !!u && (db.admins.indexOf(u.n) >= 0 || (u.e && db.admins.indexOf(u.e) >= 0)); }
+function isAdmin(u){
+  if (!u) return false;
+  var n = String(u.n || '').trim();
+  return ADMINS.indexOf(n) >= 0 || db.admins.indexOf(n) >= 0;
+}
 function findUser(id){
   var s = String(id || '').trim().toLowerCase();
   if (!s) return null;
@@ -397,7 +402,6 @@ $('rGo').onclick = function(){
     return hashPw(name, pw).then(function(h){
       var u = { n: name, p: h, t: Date.now() };
       db.users.push(u);
-      if (!db.admins.length) db.admins.push(name);       // 第一个注册的人当管理员
       return saveDb('register ' + name).then(function(){ return u; });
     });
   }).then(function(u){
@@ -648,6 +652,7 @@ $('myList').onclick = function(e){
 
 /* ================= 审核 ================= */
 $('btnAdmin').onclick = function(){
+  if (!isAdmin(me)) { toast('只有管理员能审核'); return; }
   loadDb().then(function(){
     $('mAdmin').classList.add('on');
     var pend = db.mods.filter(function(m){ return m.status === 'pending'; });
