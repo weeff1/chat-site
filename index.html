@@ -132,7 +132,7 @@ footer{margin-top:28px;font-size:12px;color:#5d7192;text-align:center;line-heigh
       <button id="tabReg">注册</button>
     </div>
     <div id="loginPane">
-      <div class="field"><label>昵称 或 邮箱</label><input id="lId" placeholder="填注册时的昵称，或 QQ 邮箱" autocomplete="username"></div>
+      <div class="field"><label>昵称</label><input id="lId" placeholder="注册时填的昵称" autocomplete="username"></div>
       <div class="field"><label>密码</label><input id="lPw" type="password" placeholder="密码" autocomplete="current-password"></div>
       <div class="msg" id="lMsg"></div>
       <div class="row">
@@ -141,11 +141,10 @@ footer{margin-top:28px;font-size:12px;color:#5d7192;text-align:center;line-heigh
       </div>
     </div>
     <div id="regPane" style="display:none">
-      <div class="field"><label>QQ 邮箱</label><input id="rMail" placeholder="例如 123456@qq.com" autocomplete="email"></div>
-      <div class="field"><label>昵称（登录时也能用昵称）</label><input id="rName" placeholder="2–16 个字，不能重名"></div>
+      <div class="field"><label>昵称</label><input id="rName" placeholder="2–16 个字，不能重名，登录就用它" autocomplete="username"></div>
       <div class="field"><label>密码</label><input id="rPw" type="password" placeholder="至少 6 位" autocomplete="new-password"></div>
       <div class="field"><label>再输一次密码</label><input id="rPw2" type="password" placeholder="确认密码" autocomplete="new-password"></div>
-      <div class="hint">注册不要验证码，邮箱只当账号名用。第一个注册的账号自动成为管理员，能审核别人的模组。</div>
+      <div class="hint">不用邮箱、不用验证码：昵称 + 密码就是账号。第一个注册的人自动成为管理员，能审核别人的模组。</div>
       <div class="msg" id="rMsg"></div>
       <div class="row">
         <button class="btn ghost" id="rCancel">取消</button>
@@ -322,21 +321,21 @@ function saveDb(msg){
 }
 
 /* ================= 账号 ================= */
-function isAdmin(u){ return !!u && db.admins.indexOf(u.e) >= 0; }
+function isAdmin(u){ return !!u && (db.admins.indexOf(u.n) >= 0 || (u.e && db.admins.indexOf(u.e) >= 0)); }
 function findUser(id){
   var s = String(id || '').trim().toLowerCase();
   if (!s) return null;
   for (var i = 0; i < db.users.length; i++) {
     var u = db.users[i];
-    if (u.e.toLowerCase() === s) return u;
     if (String(u.n).toLowerCase() === s) return u;
+    if (u.e && u.e.toLowerCase() === s) return u;   /* 兼容旧的邮箱账号 */
   }
   return null;
 }
 function setSession(u){
   me = u || null;
   try {
-    if (u) localStorage.setItem(SESSION_KEY, u.e);
+    if (u) localStorage.setItem(SESSION_KEY, u.n);
     else localStorage.removeItem(SESSION_KEY);
   } catch (e) {}
   renderMe();
@@ -385,21 +384,20 @@ $('rCancel').onclick = function(){ $('mAuth').classList.remove('on'); };
 $('mAuth').addEventListener('click', function(e){ if (e.target === $('mAuth')) $('mAuth').classList.remove('on'); });
 
 $('rGo').onclick = function(){
-  var mail = $('rMail').value.trim(), name = $('rName').value.trim();
+  var name = $('rName').value.trim();
   var pw = $('rPw').value, pw2 = $('rPw2').value;
   var msg = $('rMsg'); msg.className = 'msg'; msg.textContent = '';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) { msg.textContent = '邮箱格式不对（QQ 邮箱是 数字@qq.com）'; return; }
   if (name.length < 2 || name.length > 16) { msg.textContent = '昵称要 2–16 个字'; return; }
+  if (!/^[^\s]+$/.test(name)) { msg.textContent = '昵称里不能有空格'; return; }
   if (pw.length < 6) { msg.textContent = '密码至少 6 位'; return; }
   if (pw !== pw2) { msg.textContent = '两次密码不一样'; return; }
   var btn = $('rGo'); btn.disabled = true; btn.textContent = '注册中…';
   loadDb().then(function(){
-    if (findUser(mail)) throw new Error('这个邮箱已经注册过了');
-    if (findUser(name)) throw new Error('这个昵称被别人用了');
-    return hashPw(mail, pw).then(function(h){
-      var u = { e: mail, n: name, p: h, t: Date.now() };
+    if (findUser(name)) throw new Error('这个昵称被别人用了，换一个');
+    return hashPw(name, pw).then(function(h){
+      var u = { n: name, p: h, t: Date.now() };
       db.users.push(u);
-      if (!db.admins.length) db.admins.push(mail);       // 第一个注册的人当管理员
+      if (!db.admins.length) db.admins.push(name);       // 第一个注册的人当管理员
       return saveDb('register ' + name).then(function(){ return u; });
     });
   }).then(function(u){
@@ -422,7 +420,7 @@ $('lGo').onclick = function(){
   loadDb().then(function(){
     var u = findUser(id);
     if (!u) throw new Error('没有这个账号（昵称或邮箱）');
-    return hashPw(u.e, pw).then(function(h){
+    return hashPw(u.n, pw).then(function(h){
       if (h !== u.p) throw new Error('密码不对');
       return u;
     });
@@ -596,7 +594,7 @@ $('uGo').onclick = function(){
     });
   }).then(function(safe){
     var item = {
-      id: String(Date.now()), file: safe, name: name, author: me.n, owner: me.e, desc: $('uDesc').value.trim(),
+      id: String(Date.now()), file: safe, name: name, author: me.n, owner: me.n, desc: $('uDesc').value.trim(),
       star: (pickedInfo && pickedInfo.star) || 0, planets: (pickedInfo && pickedInfo.planets) || 0,
       sats: (pickedInfo && pickedInfo.sats) || 0, size: picked.size, ts: Date.now(),
       status: adminNow ? 'ok' : 'pending'
@@ -622,7 +620,7 @@ $('btnMine').onclick = function(){
   if (!me) return;
   loadDb().then(function(){
     $('mMine').classList.add('on');
-    var mine = db.mods.filter(function(m){ return m.owner === me.e; });
+    var mine = db.mods.filter(function(m){ return m.owner === me.n || (me.e && m.owner === me.e); });
     if (!mine.length) { $('myList').innerHTML = '<div style="color:#647a99;padding:14px 0">还没上传过模组</div>'; return; }
     $('myList').innerHTML = mine.map(function(m){
       return '<div class="item"><div class="t"><b>' + esc(m.name) + '</b><span>'
