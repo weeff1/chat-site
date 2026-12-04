@@ -465,10 +465,37 @@ function render(){
       + (m.desc ? '<div class="desc">' + esc(m.desc) + '</div>' : '<div class="desc" style="color:#5d7192">没有简介</div>')
       + '<div class="meta"><span class="pill">' + counts + '</span><span class="pill">' + fmtSize(m.size) + '</span></div>'
       + '<div class="acts">'
-      + '<a class="btn small" href="' + CDN + MOD_DIR + enc + '" download="' + esc(m.file) + '">下载</a>'
-      + '<a class="btn ghost small" href="' + RAW + MOD_DIR + enc + '" target="_blank" rel="noopener">原始链接</a>'
+      + '<button class="btn small dlbtn" data-file="' + esc(m.file) + '" data-name="' + esc(m.name) + '">下载 .zooa</button>'
       + '</div></div>';
   }).join('');
+}
+
+/* ================= 下载 ================= */
+function saveBlob(blob, filename){
+  var a = document.createElement('a');
+  var url = URL.createObjectURL(blob);
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 4000);
+}
+function downloadMod(m){
+  var name = (m.name || m.file.replace(/\.(zooa|zip)$/i, '')).replace(/[\\/:*?"<>|]+/g, '_') + '.zooa';
+  var urls = [RAW + MOD_DIR + encodeURIComponent(m.file), CDN + MOD_DIR + encodeURIComponent(m.file)];
+  toast('正在下载 ' + fmtSize(m.size));
+  function tryAt(i){
+    if (i >= urls.length) { toast('下载失败，检查一下网络'); return; }
+    fetch(urls[i], { cache: 'no-store' }).then(function(r){
+      if (!r.ok) throw new Error(r.status);
+      return r.blob();
+    }).then(function(blob){
+      saveBlob(blob, name);
+      toast('已保存 ' + name);
+    }).catch(function(){ tryAt(i + 1); });
+  }
+  tryAt(0);
 }
 
 /* ================= 解包 ================= */
@@ -701,6 +728,15 @@ function ghDelete(path){
       });
     });
 }
+
+/* 列表点击：下载 */
+$('grid').addEventListener('click', function(e){
+  var btn = e.target.closest ? e.target.closest('.dlbtn') : null;
+  if (!btn) return;
+  var file = btn.getAttribute('data-file'), nm = btn.getAttribute('data-name');
+  var m = db.mods.filter(function(x){ return x.file === file; })[0] || { file: file, name: nm, size: 0 };
+  downloadMod(m);
+});
 
 /* ================= 启动 ================= */
 $('q').oninput = function(){ filter = $('q').value; render(); };
