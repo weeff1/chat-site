@@ -188,6 +188,20 @@ footer{margin-top:28px;font-size:12px;color:#5d7192;text-align:center;line-heigh
   </div>
 </div>
 
+<!-- 删除验证 -->
+<div class="mask" id="mPw">
+  <div class="modal">
+    <h2>删除验证</h2>
+    <div class="hint" id="pwWhat">删除需要密码</div>
+    <div class="field"><label>删除密码</label><input id="pwIn" type="password" placeholder="输入删除密码" autocomplete="off"></div>
+    <div class="msg" id="pwMsg"></div>
+    <div class="row">
+      <button class="btn ghost" id="pwCancel">取消</button>
+      <button class="btn warn" id="pwGo">确认删除</button>
+    </div>
+  </div>
+</div>
+
 <!-- 审核（管理员） -->
 <div class="mask" id="mAdmin">
   <div class="modal">
@@ -214,6 +228,40 @@ var RAW  = 'https://raw.githubusercontent.com/' + REPO + '/main/';
 var CDN  = 'https://cdn.jsdelivr.net/gh/' + REPO + '@main/';
 var DB_PATH = 'mod-db.json';
 var MOD_DIR = 'mods/';
+
+/* ================= 删除密码 ================= */
+var PW_HASH = '2238ab0affed8864902aff08f3365585a93fa520ea4fd4c1d2904c2d193d9a2e';
+var pwPending = null;
+function pwOpen(what){
+  return new Promise(function(res){
+    pwPending = res;
+    $('pwWhat').textContent = what;
+    $('pwMsg').textContent = '';
+    $('pwIn').value = '';
+    $('mPw').classList.add('on');
+    setTimeout(function(){ try{ $('pwIn').focus(); }catch(e){} }, 150);
+  });
+}
+function pwClose(ok){
+  $('mPw').classList.remove('on');
+  var r = pwPending; pwPending = null;
+  if (r) r(!!ok);
+}
+function pwSubmit(){
+  var v = $('pwIn').value;
+  if (!v) { $('pwMsg').textContent = '先输入密码'; return; }
+  if (!(window.crypto && crypto.subtle)) { $('pwMsg').textContent = '当前环境不能验证密码，请用 https 打开页面'; return; }
+  crypto.subtle.digest('SHA-256', new TextEncoder().encode('morse|' + v)).then(function(buf){
+    var hex = Array.prototype.map.call(new Uint8Array(buf), function(b){ return ('0' + b.toString(16)).slice(-2); }).join('');
+    if (hex === PW_HASH) { pwClose(true); }
+    else { $('pwMsg').textContent = '密码不对'; $('pwIn').value = ''; $('pwIn').focus(); }
+  }).catch(function(){ $('pwMsg').textContent = '验证失败，请重试'; });
+}
+$('pwGo').onclick = pwSubmit;
+$('pwCancel').onclick = function(){ pwClose(false); };
+$('mPw').addEventListener('click', function(e){ if (e.target === $('mPw')) pwClose(false); });
+$('pwIn').addEventListener('keydown', function(e){ if (e.key === 'Enter') pwSubmit(); });
+
 var MAX_SIZE = 50 * 1024 * 1024;
 var SESSION_KEY = 'tj_mod_me';
 var SALT = 'tianjiu-modstore-v1';
@@ -771,15 +819,18 @@ $('mMine').addEventListener('click', function(e){ if (e.target === $('mMine')) $
 $('myList').onclick = function(e){
   var id = e.target.getAttribute && e.target.getAttribute('data-del');
   if (!id) return;
-  if (!confirm('删掉这个模组？文件也会从仓库里删。')) return;
   var m = db.mods.filter(function(x){ return x.id === id; })[0];
   if (!m) return;
-  db.mods = db.mods.filter(function(x){ return x.id !== id; });
-  saveDb('remove ' + m.name).then(function(){
-    return ghDelete(MOD_DIR + m.file);
-  }).then(function(){
-    toast('已删除'); $('btnMine').onclick();
-  }).catch(function(err){ toast('删除失败：' + err.message); });
+  pwOpen('删除「' + m.name + '」需要密码').then(function(ok){
+    if (!ok) return;
+    if (!confirm('删掉这个模组？文件也会从仓库里删。')) return;
+    db.mods = db.mods.filter(function(x){ return x.id !== id; });
+    saveDb('remove ' + m.name).then(function(){
+      return ghDelete(MOD_DIR + m.file);
+    }).then(function(){
+      toast('已删除'); $('btnMine').onclick();
+    }).catch(function(err){ toast('删除失败：' + err.message); });
+  });
 };
 
 /* ================= 审核 ================= */
@@ -808,15 +859,19 @@ $('pendList').onclick = function(e){
   var id = okId || delId;
   var m = db.mods.filter(function(x){ return x.id === id; })[0];
   if (!m) return;
-  if (okId) { m.status = 'ok'; m.ts = Date.now(); }
-  else { db.mods = db.mods.filter(function(x){ return x.id !== id; }); }
-  saveDb(okId ? ('approve ' + m.name) : ('remove ' + m.name)).then(function(){
-    if (!okId) return ghDelete(MOD_DIR + m.file);
-  }).then(function(){
-    toast(okId ? '已上架' : '已删除');
-    render();
-    $('btnAdmin').onclick();
-  }).catch(function(err){ toast('操作失败：' + err.message); });
+  var run = function(){
+    if (okId) { m.status = 'ok'; m.ts = Date.now(); }
+    else { db.mods = db.mods.filter(function(x){ return x.id !== id; }); }
+    saveDb(okId ? ('approve ' + m.name) : ('remove ' + m.name)).then(function(){
+      if (!okId) return ghDelete(MOD_DIR + m.file);
+    }).then(function(){
+      toast(okId ? '已上架' : '已删除');
+      render();
+      $('btnAdmin').onclick();
+    }).catch(function(err){ toast('操作失败：' + err.message); });
+  };
+  if (okId) { run(); return; }
+  pwOpen('删除「' + m.name + '」需要密码').then(function(ok){ if (ok) run(); });
 };
 
 /* ================= 删文件（可选） ================= */
