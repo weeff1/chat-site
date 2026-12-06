@@ -90,6 +90,23 @@ footer{margin-top:28px;font-size:12px;color:#5d7192;text-align:center;line-heigh
 .pending .item .t span{font-size:12px;color:#7f96b8;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .badge{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid #3a5a80;color:#9fc2e8}
 .badge.pending{color:#ffcf8a;border-color:#6a4a22}
+
+.react{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.rbtn{background:#111a28;border:1px solid #223047;color:#9fb6d6;border-radius:9px;padding:6px 10px;
+  font-size:12px;display:inline-flex;align-items:center;gap:5px}
+.rbtn:hover{background:#17233a;border-color:#37608f;color:#dbe9ff}
+.rbtn.on{background:#1b3f7a;border-color:#4c86d6;color:#fff}
+.rbtn.down{background:#3a2430;border-color:#7a4258;color:#ffd0dc}
+.rbtn .n{font-size:11px;opacity:.85}
+.cmt{display:flex;flex-direction:column;gap:12px}
+.cmt .c{background:#111a28;border:1px solid #1e2c40;border-radius:10px;padding:10px 12px}
+.cmt .c .h{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#7f96b8;margin-bottom:5px}
+.cmt .c .h b{color:#9fc2e8;font-weight:600}
+.cmt .c .b{font-size:13px;color:#cfe0f5;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.cmt .c .rm{background:transparent;color:#8fb4e8;font-size:11px;padding:0}
+.cmtEmpty{color:#647a99;font-size:13px;padding:14px 0;text-align:center}
+.hidebar{font-size:12px;color:#6f87a8;margin-top:12px;text-align:center}
+.hidebar button{background:transparent;color:#8fb4e8;font-size:12px;text-decoration:underline}
 #toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);
   background:rgba(10,18,30,.95);border:1px solid #2b4d80;color:#dbe9ff;padding:10px 18px;
   border-radius:12px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:99;max-width:88vw}
@@ -212,6 +229,28 @@ footer{margin-top:28px;font-size:12px;color:#5d7192;text-align:center;line-heigh
   </div>
 </div>
 
+
+<!-- 评论 -->
+<div class="mask" id="mCmt">
+  <div class="modal">
+    <h2 id="cmtTitle">评论</h2>
+    <div class="cmt" id="cmtList"></div>
+    <div class="field" style="margin-top:14px">
+      <label>写评论</label>
+      <textarea id="cmtIn" placeholder="说点什么…（最多 500 字）" maxlength="500"></textarea>
+    </div>
+    <div class="hint" id="cmtWho"></div>
+    <div class="msg" id="cmtMsg"></div>
+    <div class="row">
+      <button class="btn ghost" id="cmtClose">关闭</button>
+      <button class="btn" id="cmtGo">发表评论</button>
+    </div>
+    <div class="row" id="cmtLoginRow" style="display:none;margin-top:0">
+      <button class="btn ghost" id="cmtLogin">去登录 / 注册</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast"></div>
 
 <script>
@@ -264,6 +303,22 @@ $('pwIn').addEventListener('keydown', function(e){ if (e.key === 'Enter') pwSubm
 
 var MAX_SIZE = 50 * 1024 * 1024;
 var SESSION_KEY = 'tj_mod_me';
+var VOTE_KEY = 'tj_mod_vote';     /* 本机对每个模组的态度：1 喜欢，-1 不感兴趣 */
+var HIDE_KEY = 'tj_mod_hide';     /* 本机隐藏（不感兴趣）的模组 id */
+var SHOW_HIDDEN = false;
+
+function readJson(k, def){
+  try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? def : v; } catch (e) { return def; }
+}
+function writeJson(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function votes(){ return readJson(VOTE_KEY, {}); }
+function hiddenIds(){ return readJson(HIDE_KEY, []); }
+function isHidden(id){ return hiddenIds().indexOf(id) >= 0; }
+function setHidden(id, on){
+  var h = hiddenIds().filter(function(x){ return x !== id; });
+  if (on) h.push(id);
+  writeJson(HIDE_KEY, h);
+}
 var SALT = 'tianjiu-modstore-v1';
 var ADMINS = ['原作者'];   /* 昵称在这个名单里的账号才是管理员 */
 
@@ -497,9 +552,22 @@ var filter = '';
 function visibleMods(){
   var kw = filter.trim().toLowerCase();
   return db.mods.filter(function(m){ return m.status === 'ok'; }).filter(function(m){
+    if (!SHOW_HIDDEN && isHidden(m.id)) return false;
     if (!kw) return true;
     return (m.name + ' ' + (m.author || '') + ' ' + (m.desc || '')).toLowerCase().indexOf(kw) >= 0;
   }).sort(function(a, b){ return (b.ts || 0) - (a.ts || 0); });
+}
+function reactRow(m){
+  var v = votes()[m.id] || 0;
+  var likes = m.likes || 0, dls = m.dislikes || 0, ncm = (m.cmts || []).length;
+  return '<div class="react">'
+    + '<button class="rbtn ' + (v === 1 ? 'on' : '') + '" data-vote="1" data-id="' + esc(m.id) + '">👍 喜欢'
+    + (likes ? ' <span class="n">' + likes + '</span>' : '') + '</button>'
+    + '<button class="rbtn ' + (v === -1 ? 'down' : '') + '" data-vote="-1" data-id="' + esc(m.id) + '">👎 不感兴趣'
+    + (dls ? ' <span class="n">' + dls + '</span>' : '') + '</button>'
+    + '<button class="rbtn" data-cmt="' + esc(m.id) + '">💬 评论'
+    + (ncm ? ' <span class="n">' + ncm + '</span>' : '') + '</button>'
+    + '</div>';
 }
 function render(){
   var list = visibleMods();
@@ -522,11 +590,127 @@ function render(){
       + '</div></div>'
       + (intro ? '<div class="desc">' + esc(intro) + '</div>' : '<div class="desc" style="color:#5d7192">没有简介</div>')
       + '<div class="meta"><span class="pill">' + counts + '</span><span class="pill">' + fmtSize(m.size) + '</span></div>'
+      + reactRow(m)
       + '<div class="acts">'
       + '<button class="btn small dlbtn" data-file="' + esc(m.file) + '" data-name="' + esc(m.name) + '">下载 .zooa</button>'
       + '</div></div>';
   }).join('');
+  var hids = hiddenIds().filter(function(id){ return db.mods.some(function(m){ return m.id === id && m.status === 'ok'; }); });
+  var g2 = $('grid');
+  var bar = document.getElementById('hidebar');
+  if (hids.length) {
+    if (!bar) { bar = document.createElement('div'); bar.id = 'hidebar'; bar.className = 'hidebar'; g2.parentNode.appendChild(bar); }
+    bar.innerHTML = SHOW_HIDDEN
+      ? '正在显示已隐藏的模组 · <button id="hbToggle">收起</button>'
+      : '已隐藏 ' + hids.length + ' 个不感兴趣的模组 · <button id="hbToggle">显示</button>';
+    bar.style.display = '';
+    document.getElementById('hbToggle').onclick = function(){ SHOW_HIDDEN = !SHOW_HIDDEN; render(); };
+  } else if (bar) { bar.style.display = 'none'; }
 }
+
+/* ================= 喜欢 / 不感兴趣 ================= */
+function vote(id, dir){
+  var local = votes();
+  var cur = local[id] || 0;
+  loadDb().then(function(){
+    var m = null;
+    for (var i = 0; i < db.mods.length; i++) if (db.mods[i].id === id) { m = db.mods[i]; break; }
+    if (!m) { toast('这个模组已经不在了'); return; }
+    if (cur === dir) {
+      if (dir === 1) m.likes = Math.max(0, (m.likes || 0) - 1);
+      else m.dislikes = Math.max(0, (m.dislikes || 0) - 1);
+      local[id] = 0;
+      if (dir === -1) setHidden(id, false);
+      toast(dir === 1 ? '已取消喜欢' : '已取消不感兴趣');
+    } else {
+      if (cur === 1) m.likes = Math.max(0, (m.likes || 0) - 1);
+      if (cur === -1) m.dislikes = Math.max(0, (m.dislikes || 0) - 1);
+      if (dir === 1) m.likes = (m.likes || 0) + 1;
+      else m.dislikes = (m.dislikes || 0) + 1;
+      local[id] = dir;
+      if (dir === -1) setHidden(id, true);
+      toast(dir === 1 ? '已喜欢，作者会看到' : '已标记不感兴趣，不再显示');
+    }
+    writeJson(VOTE_KEY, local);
+    render();
+    return saveDb((dir === 1 ? 'like ' : 'dislike ') + m.name).catch(function(err){
+      console.warn(err); toast('计数没存上，稍后再试');
+    });
+  }).catch(function(err){ toast('操作失败：' + err.message); });
+}
+
+/* ================= 评论 ================= */
+var cmtMod = null;
+function cmtHtml(list){
+  if (!list.length) return '<div class="cmtEmpty">还没有评论，来说第一句</div>';
+  return list.slice().reverse().map(function(c, i){
+    var mine = me && c.n === me.n;
+    return '<div class="c"><div class="h"><b>' + esc(c.n) + '</b><span>' + ago(c.t)
+      + (mine ? ' · <button class="rm" data-rm="' + (list.length - 1 - i) + '">删除</button>' : '')
+      + '</span></div><div class="b">' + esc(c.c) + '</div></div>';
+  }).join('');
+}
+function openComments(id){
+  var m = db.mods.filter(function(x){ return x.id === id; })[0];
+  if (!m) { toast('这个模组已经不在了'); return; }
+  cmtMod = m;
+  loadDb().then(function(){
+    cmtMod = db.mods.filter(function(x){ return x.id === id; })[0] || cmtMod;
+    $('cmtTitle').textContent = '评论 · ' + cmtMod.name;
+    $('cmtMsg').textContent = '';
+    $('cmtIn').value = '';
+    drawCmt();
+    $('mCmt').classList.add('on');
+  });
+}
+function drawCmt(){
+  if (!cmtMod) return;
+  $('cmtList').innerHTML = cmtHtml(cmtMod.cmts || []);
+  $('cmtWho').textContent = me ? '以「' + me.n + '」的身份评论' : '没有登录只能看，不能发评论';
+  $('cmtIn').disabled = !me;
+  $('cmtIn').placeholder = me ? '说点什么…（最多 500 字）' : '登录后才能评论';
+  $('cmtGo').style.display = me ? '' : 'none';
+  $('cmtLoginRow').style.display = me ? 'none' : 'flex';
+  $('cmtClose').parentNode.style.marginTop = '0';
+}
+$('cmtClose').onclick = function(){ $('mCmt').classList.remove('on'); };
+$('mCmt').addEventListener('click', function(e){ if (e.target === $('mCmt')) $('mCmt').classList.remove('on'); });
+$('cmtLogin').onclick = function(){ $('mCmt').classList.remove('on'); openAuth('login'); };
+$('cmtList').onclick = function(e){
+  var rm = e.target.getAttribute && e.target.getAttribute('data-rm');
+  if (rm == null || !me || !cmtMod) return;
+  var idx = parseInt(rm, 10);
+  var arr = cmtMod.cmts || [];
+  if (!arr[idx] || arr[idx].n !== me.n) return;
+  arr.splice(idx, 1);
+  saveDb('del comment ' + cmtMod.name).then(function(){ drawCmt(); render(); toast('评论已删除'); })
+    .catch(function(err){ toast('删除失败：' + err.message); });
+};
+$('cmtGo').onclick = function(){
+  if (!me) { $('cmtMsg').textContent = '登录后才能评论'; return; }
+  var txt = $('cmtIn').value.trim();
+  var msg = $('cmtMsg'); msg.className = 'msg'; msg.textContent = '';
+  if (!txt) { msg.textContent = '先写点内容'; return; }
+  if (txt.length > 500) { msg.textContent = '评论最多 500 字'; return; }
+  var btn = $('cmtGo'); btn.disabled = true; btn.textContent = '发送中…';
+  loadDb().then(function(){
+    var m = db.mods.filter(function(x){ return x.id === cmtMod.id; })[0];
+    if (!m) throw new Error('这个模组已经不在了');
+    m.cmts = m.cmts || [];
+    m.cmts.push({ n: me.n, t: Date.now(), c: txt });
+    cmtMod = m;
+    return saveDb('comment ' + m.name).then(function(){
+      $('cmtIn').value = '';
+      drawCmt(); render();
+      toast('评论已发表');
+    });
+  }).then(function(){
+    btn.disabled = false; btn.textContent = '发表评论';
+  }).catch(function(err){
+    btn.disabled = false; btn.textContent = '发表评论';
+    msg.className = 'msg'; msg.textContent = '失败：' + err.message;
+  });
+};
 
 /* ================= 下载 ================= */
 function saveBlob(blob, filename){
@@ -891,6 +1075,11 @@ function ghDelete(path){
 
 /* 列表点击：下载 */
 $('grid').addEventListener('click', function(e){
+  var t = e.target;
+  var vbtn = t.closest ? t.closest('[data-vote]') : null;
+  if (vbtn) { vote(vbtn.getAttribute('data-id'), parseInt(vbtn.getAttribute('data-vote'), 10)); return; }
+  var cbtn = t.closest ? t.closest('[data-cmt]') : null;
+  if (cbtn) { openComments(cbtn.getAttribute('data-cmt')); return; }
   var btn = e.target.closest ? e.target.closest('.dlbtn') : null;
   if (!btn) return;
   var file = btn.getAttribute('data-file'), nm = btn.getAttribute('data-name');
