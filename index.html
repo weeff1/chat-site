@@ -410,21 +410,39 @@ function ghPut(path, contentB64, sha, msg){
 }
 function ghPutText(path, text, sha, msg){ return ghPut(path, b64(text), sha, msg); }
 
+function cdnGet(path){
+  return fetch(CDN + path + '?_=' + Math.floor(Date.now() / 1000), { cache: 'no-store' }).then(function(r){
+    if (!r.ok) throw new Error('cdn ' + r.status);
+    return r.text();
+  });
+}
+function applyDb(text){
+  try { db = JSON.parse(text); } catch (e) { db = { v: 1, admins: [], users: [], mods: [] }; }
+  db.v = 1;
+  db.admins = db.admins || [];
+  db.users = db.users || [];
+  db.mods = db.mods || [];
+  return db;
+}
 function loadDb(force){
-  return ghGet(DB_PATH).then(function(res){
-    if (res.missing) { db = { v: 1, admins: [], users: [], mods: [] }; dbSha = ''; return db; }
-    dbSha = res.sha;
-    try { db = JSON.parse(res.text); } catch (e) { db = { v: 1, admins: [], users: [], mods: [] }; }
-    db.v = 1;
-    db.admins = db.admins || [];
-    db.users = db.users || [];
-    db.mods = db.mods || [];
-    return db;
+  /* 先走 CDN：国内网络里 api.github.com 常常连不上，但 CDN 一般没问题 */
+  return cdnGet(DB_PATH).then(function(text){
+    dbSha = '';                 /* CDN 不返回 sha，等真要写入时再取 */
+    return applyDb(text);
+  }).catch(function(){
+    return ghGet(DB_PATH).then(function(res){
+      if (res.missing) { db = { v: 1, admins: [], users: [], mods: [] }; dbSha = ''; return db; }
+      dbSha = res.sha;
+      return applyDb(res.text);
+    });
   });
 }
 function saveDb(msg){
-  return ghPutText(DB_PATH, JSON.stringify(db, null, 1), dbSha, msg).then(function(j){
-    if (j && j.content && j.content.sha) dbSha = j.content.sha;
+  var ensure = dbSha ? Promise.resolve() : ghGet(DB_PATH).then(function(r){ if (r.sha) dbSha = r.sha; });
+  return ensure.then(function(){
+    return ghPutText(DB_PATH, JSON.stringify(db, null, 1), dbSha, msg).then(function(j){
+      if (j && j.content && j.content.sha) dbSha = j.content.sha;
+    });
   });
 }
 
@@ -577,8 +595,9 @@ function render(){
   g.innerHTML = list.map(function(m){
     var enc = encodeURIComponent(m.file);
     var counts = '恒星 ' + (m.star || 0) + ' · 行星 ' + (m.planets || 0) + ' · 卫星 ' + (m.sats || 0);
+    var coverPath = m.cover ? m.cover.split('/').map(encodeURIComponent).join('/') : '';
     var cover = m.cover
-      ? '<img class="ico img" src="' + RAW + m.cover.split('/').map(encodeURIComponent).join('/') + '" alt="" loading="lazy">'
+      ? '<img class="ico img" src="' + CDN + coverPath + '" onerror="this.onerror=null;this.src=\'' + RAW + coverPath + '\'" alt="" loading="lazy">'
       : '<div class="ico">🪐</div>';
     var who = (m.author ? esc(m.author) : '匿名作者');
     if (m.uploader && m.uploader !== m.author) who += ' <span class="uploader">（' + esc(m.uploader) + ' 上传）</span>';
@@ -725,7 +744,7 @@ function saveBlob(blob, filename){
 }
 function downloadMod(m){
   var name = (m.name || m.file.replace(/\.(zooa|zip)$/i, '')).replace(/[\\/:*?"<>|]+/g, '_') + '.zooa';
-  var urls = [RAW + MOD_DIR + encodeURIComponent(m.file), CDN + MOD_DIR + encodeURIComponent(m.file)];
+  var urls = [CDN + MOD_DIR + encodeURIComponent(m.file), RAW + MOD_DIR + encodeURIComponent(m.file)];
   toast('正在下载 ' + fmtSize(m.size));
   function tryAt(i){
     if (i >= urls.length) { toast('下载失败，检查一下网络'); return; }
@@ -1105,7 +1124,7 @@ loadDb().then(function(){
 }).catch(function(err){
   console.warn(err);
   $('empty').style.display = 'block';
-  $('empty').innerHTML = '读取商店失败（' + esc(err.message) + '）<br><b>刷新一下再试</b>';
+  $('empty').innerHTML = '读取商店失败（' + esc(err.message) + '）<br>多半是 api.github.com 在当前网络被拦，换个网络或开代理再刷新。';
 });
 })();
 </script>
