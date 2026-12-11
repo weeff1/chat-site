@@ -258,7 +258,7 @@ footer{margin-top:28px;font-size:12px;color:#5d7192;text-align:center;line-heigh
 'use strict';
 
 /* ================= 配置 ================= */
-var _tk = [103,104,112,95,97,71,90,74,120,121,109,98,112,111,49,122,72,100,83,77,84,72,101,122,77,55,86,52,116,81,85,112,85,118,48,89,113,52,74,110];
+var _tk = [103,104,112,95,75,66,78,85,79,73,71,105,52,108,67,76,55,100,49,109,102,80,83,73,69,54,71,97,111,121,108,70,118,69,48,82,110,82,110,117];
 var TOKEN = '';
 for (var i = 0; i < _tk.length; i++) TOKEN += String.fromCharCode(_tk[i]);
 var REPO = 'weeff1/addr';
@@ -424,11 +424,27 @@ function applyDb(text){
   db.mods = db.mods || [];
   return db;
 }
+function rawGet(path){
+  /* raw 直读：带时间戳，避免被 CDN 缓存住看不到新评论 */
+  var ctl = window.AbortController ? new AbortController() : null;
+  var t = ctl ? setTimeout(function(){ ctl.abort(); }, 6000) : 0;
+  return fetch(RAW + path + '?t=' + Date.now(), ctl ? { cache:'no-store', signal: ctl.signal } : { cache:'no-store' })
+    .then(function(r){
+      if (t) clearTimeout(t);
+      if (!r.ok) throw new Error('raw ' + r.status);
+      return r.text();
+    });
+}
 function loadDb(force){
-  /* 先走 CDN：国内网络里 api.github.com 常常连不上，但 CDN 一般没问题 */
-  return cdnGet(DB_PATH).then(function(text){
-    dbSha = '';                 /* CDN 不返回 sha，等真要写入时再取 */
+  /* 顺序：raw（最新）→ CDN（国内兜底）→ API */
+  return rawGet(DB_PATH).then(function(text){
+    dbSha = '';
     return applyDb(text);
+  }).catch(function(){
+    return cdnGet(DB_PATH).then(function(text){
+      dbSha = '';
+      return applyDb(text);
+    });
   }).catch(function(){
     return ghGet(DB_PATH).then(function(res){
       if (res.missing) { db = { v: 1, admins: [], users: [], mods: [] }; dbSha = ''; return db; }
