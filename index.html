@@ -60,10 +60,11 @@ button{font-family:inherit;cursor:pointer;border:0;border-radius:10px;font-size:
 .empty{padding:48px 10px;text-align:center;color:#647a99;font-size:14px;line-height:2}
 .empty b{color:#9fc2e8}
 footer{margin-top:28px;font-size:12px;color:#5d7192;text-align:center;line-height:1.9}
-.mask{position:fixed;inset:0;background:rgba(3,6,10,.78);backdrop-filter:blur(6px);
-  display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
+.mask{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(3,6,10,.78);
+  display:none;align-items:flex-start;justify-content:center;padding:16px;
+  overflow-y:auto;-webkit-overflow-scrolling:touch;z-index:50}
 .mask.on{display:flex}
-.modal{width:100%;max-width:520px;max-height:88vh;overflow:auto;background:#0d1420;
+.modal{width:calc(100vw - 32px);max-width:520px;margin:auto;background:#0d1420;
   border:1px solid #27405f;border-radius:16px;padding:18px}
 .modal h2{margin:0 0 14px;font-size:17px}
 .tabs{display:flex;gap:8px;margin-bottom:14px}
