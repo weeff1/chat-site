@@ -680,7 +680,7 @@ var cmtMod = null;
 function cmtHtml(list){
   if (!list.length) return '<div class="cmtEmpty">还没有评论，来说第一句</div>';
   return list.slice().reverse().map(function(c, i){
-    var mine = me && c.n === me.n;
+    var mine = me && (c.n === me.n || isAdmin(me));   /* 本人或管理员都能删 */
     return '<div class="c"><div class="h"><b>' + esc(c.n) + '</b><span>' + ago(c.t)
       + (mine ? ' · <button class="rm" data-rm="' + (list.length - 1 - i) + '">删除</button>' : '')
       + '</span></div><div class="b">' + esc(c.c) + '</div></div>';
@@ -717,7 +717,7 @@ $('cmtList').onclick = function(e){
   if (rm == null || !me || !cmtMod) return;
   var idx = parseInt(rm, 10);
   var arr = cmtMod.cmts || [];
-  if (!arr[idx] || arr[idx].n !== me.n) return;
+  if (!arr[idx] || (arr[idx].n !== me.n && !isAdmin(me))) return;
   arr.splice(idx, 1);
   saveDb('del comment ' + cmtMod.name).then(function(){ drawCmt(); render(); toast('评论已删除'); })
     .catch(function(err){ toast('删除失败：' + err.message); });
